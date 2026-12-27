@@ -113,13 +113,17 @@ function classifyError(expected, actual) {
 // ---------------------------------------------------------------------------
 
 const MODES = {
+  endless: {
+    id: 'endless', name: '无尽训练', en: 'ENDLESS', icon: 'infinity', accent: 'green', tag: '不限时 · 新手友好',
+    desc: '没有倒计时，按自己的节奏慢慢打。支持全拼、双拼、五笔与九键，随时可以结束并查看成绩。', duration: 0
+  },
   flow: {
     id: 'flow', name: '双手狂飙', en: 'FLOW', icon: 'zap', accent: 'cyan', tag: '速度 · 交替',
     desc: '英文单词与短句连续冲刺。左右手交替越顺，节奏倍率越高。', duration: 30
   },
   territory: {
     id: 'territory', name: '领地守卫', en: 'TERRITORY', icon: 'shield', accent: 'pink', tag: '拼音 · 协调',
-    desc: '看汉字、打拼音。左手守左区、右手守右区，越界立即警报并纠正。', duration: 30
+    desc: '看汉字、打编码。支持全拼、8 种双拼、五笔与九键，左手守左区、右手守右区，越界立即警报。', duration: 30
   },
   numbers: {
     id: 'numbers', name: '数字脉冲', en: 'NUMBERS', icon: 'hash', accent: 'amber', tag: '数字行',
@@ -139,15 +143,34 @@ const MODES = {
   }
 };
 
-const MODE_ORDER = ['flow', 'territory', 'numbers', 'cipher', 'blind', 'adaptive'];
+const MODE_ORDER = ['endless', 'flow', 'territory', 'numbers', 'cipher', 'blind', 'adaptive'];
 
 const DAILY = {
   id: 'daily', name: '今日挑战', en: 'DAILY', icon: 'calendar', accent: 'lime', tag: '每日更新',
   desc: '每天一套固定题目的交替冲刺，完成后获得 1.5 倍经验。', duration: 30, xpBoost: 1.5
 };
 
+const GAME_MODES = {
+  adventure: {
+    id: 'adventure', name: '打字大冒险', en: 'ADVENTURE', icon: 'sword', accent: 'green', tag: '打怪 · 闯关',
+    desc: '把每个词变成一次攻击！挑战 3 大世界 15 只怪物，四档难度随你选。', duration: 0
+  },
+  rain: {
+    id: 'rain', name: '词语雨', en: 'WORD RAIN', icon: 'cloud', accent: 'sky', tag: '反应 · 英文',
+    desc: '单词从天空落下，在落地前把它们全部打掉，守住三颗爱心。', duration: 0
+  },
+  bubble: {
+    id: 'bubble', name: '泡泡爆破', en: 'BUBBLE POP', icon: 'droplet', accent: 'ocean', tag: '编码 · 连击',
+    desc: '海底泡泡不断上浮，按你的输入方案敲出编码，在 45 秒内戳破更多泡泡。', duration: 45
+  },
+  quest: {
+    id: 'quest', name: '打字闯关', en: 'TYPING QUEST', icon: 'flag', accent: 'amber', tag: '关卡 · 精准',
+    desc: '8 个关卡逐级解锁，把整句英文准确敲完，按速度与准确率赢取三星。', duration: 0
+  }
+};
+
 function modeMeta(id) {
-  return MODES[id] || (id === 'daily' ? DAILY : MODES.flow);
+  return MODES[id] || GAME_MODES[id] || (id === 'daily' ? DAILY : MODES.flow);
 }
 
 // ---------------------------------------------------------------------------
@@ -280,6 +303,16 @@ const PINYIN_SINGLE = asPinyin(PINYIN_SINGLE_RAW);
 const PINYIN_DOUBLE = asPinyin(PINYIN_DOUBLE_RAW);
 const PINYIN_IDIOMS = asPinyin(PINYIN_IDIOM_RAW);
 
+// 输入方案数据（schemes.js 需先于 core.js 加载；Node 环境下自动 require）
+function getSchemes() {
+  if (typeof window !== 'undefined' && window.KeyFlowSchemes) return window.KeyFlowSchemes;
+  if (typeof globalThis !== 'undefined' && globalThis.KeyFlowSchemes) return globalThis.KeyFlowSchemes;
+  if (typeof require === 'function') {
+    try { return require('./schemes.js'); } catch (err) { return null; }
+  }
+  return null;
+}
+
 // 暗码字符池
 const CIPHER_SYMBOLS = '!@#$%^&*()-_=+[]{};:\'\",.<>/?'.split('');
 const CIPHER_LETTERS = 'abcdefghijklmnopqrstuvwxyz'.split('');
@@ -330,7 +363,8 @@ function* genFlow(rng) {
   }
 }
 
-function* genTerritory(rng) {
+function* genTerritory(rng, schemeId = 'quanpin') {
+  const S = getSchemes();
   let i = 0;
   for (;;) {
     i++;
@@ -340,11 +374,26 @@ function* genTerritory(rng) {
     else if (i % 9 === 0) item = pick(rng, PINYIN_IDIOMS);
     else if (r < 0.55) item = pick(rng, PINYIN_DOUBLE);
     else item = pick(rng, PINYIN_SINGLE);
-    const parts = item.pinyin.split(' ');
-    for (let idx = 0; idx < parts.length; idx++) {
-      const isLast = idx === parts.length - 1;
-      yield { text: parts[idx], label: item.hanzi, popup: isLast ? item.hanzi : null, pinyin: item.pinyin, part: idx, partCount: parts.length };
+    const syls = item.pinyin.split(' ');
+    const enc = S ? S.encodeWord(item, schemeId) : { groups: syls, layout: '26', scheme: 'quanpin' };
+    const groups = enc.groups && enc.groups.length ? enc.groups : syls;
+    const family = S ? S.schemeMeta(schemeId).family : 'pinyin';
+    for (let idx = 0; idx < groups.length; idx++) {
+      const isLast = idx === groups.length - 1;
+      const hint = family === 'wubi' ? item.pinyin : (syls[idx] || item.pinyin);
+      yield {
+        text: groups[idx], label: item.hanzi, popup: isLast ? item.hanzi : null, pinyin: item.pinyin,
+        hint, part: idx, partCount: groups.length, scheme: schemeId, layout: enc.layout || '26'
+      };
     }
+  }
+}
+
+/** 打字闯关：把整句英文拆成单词 token，最后一个词不带尾随空格 */
+function* genQuest(rng, text) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    yield { text: words[i], label: null, last: i === words.length - 1 };
   }
 }
 
@@ -427,13 +476,14 @@ function* genAdaptive(rng, weakKeys = []) {
 }
 
 /** 创建一个训练流生成器；返回 { tokens: 迭代器, keys: 特训键列表 } */
-function createGenerator(modeId, { rng = Math.random, weakKeys = [] } = {}) {
+function createGenerator(modeId, { rng = Math.random, weakKeys = [], scheme = 'quanpin', text = '' } = {}) {
   switch (modeId) {
     case 'flow':
     case 'daily':
       return { tokens: genFlow(rng), keys: [] };
     case 'territory':
-      return { tokens: genTerritory(rng), keys: [] };
+    case 'endless':
+      return { tokens: genTerritory(rng, scheme), keys: [], scheme };
     case 'numbers':
       return { tokens: genNumbers(rng), keys: [] };
     case 'cipher':
@@ -442,10 +492,106 @@ function createGenerator(modeId, { rng = Math.random, weakKeys = [] } = {}) {
       return { tokens: genBlind(rng), keys: [] };
     case 'adaptive':
       return { tokens: genAdaptive(rng, weakKeys), keys: adaptivePool(weakKeys) };
+    case 'quest':
+      return { tokens: genQuest(rng, text), keys: [] };
     default:
       throw new Error('未知训练模式: ' + modeId);
   }
 }
+
+// ---------------------------------------------------------------------------
+// 冒险模式与小游戏配置
+// ---------------------------------------------------------------------------
+
+// 四档难度：怪物速度以 WPM 为参考（5 秒一个词 = 12 WPM）
+const DIFFICULTIES = {
+  beginner: { id: 'beginner', name: '初学者', en: 'ROOKIE', wpm: 12, hpMul: 0.85, dmgMul: 0.8, desc: '怪物约 12 WPM，5 秒才打一个词，适合刚上手。' },
+  normal: { id: 'normal', name: '普通', en: 'NORMAL', wpm: 19, hpMul: 1.0, dmgMul: 1.0, desc: '怪物约 19 WPM，节奏稳定就能赢。' },
+  hard: { id: 'hard', name: '困难', en: 'HARD', wpm: 30, hpMul: 1.05, dmgMul: 1.0, desc: '怪物约 30 WPM，需要熟练指法与盲打。' },
+  extreme: { id: 'extreme', name: '极限', en: 'EXTREME', wpm: 67, hpMul: 1.0, dmgMul: 1.0, desc: '按快手的打字速度校准，怪物约 67 WPM 起。' }
+};
+const DIFFICULTY_ORDER = ['beginner', 'normal', 'hard', 'extreme'];
+
+// 极限难度会结合玩家历史最佳速度动态校准（至少 67 WPM）
+function extremeWpm(bestWpm = 0) {
+  const b = Number(bestWpm) || 0;
+  return Math.max(DIFFICULTIES.extreme.wpm, Math.round(b * 1.05));
+}
+
+function difficultyWpm(id, bestWpm = 0) {
+  if (id === 'extreme') return extremeWpm(bestWpm);
+  const d = DIFFICULTIES[id] || DIFFICULTIES.normal;
+  return d.wpm;
+}
+
+const WORLDS = {
+  forest: {
+    id: 'forest', name: '翠绿森林', en: 'FOREST', tag: '青草 · 蘑菇 · 小动物', accent: 'green',
+    desc: '阳光穿过树叶，森林里的小怪物正在等你落键。', hpMul: 1.0, dmgAdd: 0,
+    stages: [
+      { id: 1, name: '苔藓史莱姆', kind: 'slime', color: '#6ee7a8', hp: 50, dmg: 5, taunt: '咕噜咕噜～别踩我呀！' },
+      { id: 2, name: '蘑菇小妖', kind: 'mushroom', color: '#fb7185', hp: 65, dmg: 6, taunt: '我的伞盖可是很硬的！' },
+      { id: 3, name: '藤蔓怪', kind: 'vine', color: '#4ade80', hp: 85, dmg: 7, taunt: '看我用藤蔓缠住你的手指！' },
+      { id: 4, name: '野猪先锋', kind: 'boar', color: '#d97706', hp: 110, dmg: 8, taunt: '哼哼！我要冲过来啦！' },
+      { id: 5, name: '森林熊王', kind: 'bear', color: '#b45309', hp: 140, dmg: 9, taunt: '这片森林，由我来守护！', boss: true }
+    ]
+  },
+  ocean: {
+    id: 'ocean', name: '蔚蓝海洋', en: 'OCEAN', tag: '海浪 · 珊瑚 · 海洋生物', accent: 'ocean',
+    desc: '浪花拍打礁石，深海里的怪物随着泡泡一起浮上来。', hpMul: 1.08, dmgAdd: 1,
+    stages: [
+      { id: 1, name: '小螃蟹', kind: 'crab', color: '#fb7185', hp: 50, dmg: 5, taunt: '横着走也能赢你！' },
+      { id: 2, name: '水母精灵', kind: 'jellyfish', color: '#c084fc', hp: 65, dmg: 6, taunt: '一闪一闪，小心我的触须～' },
+      { id: 3, name: '章鱼怪', kind: 'octopus', color: '#f472b6', hp: 85, dmg: 7, taunt: '八只手可不怕你！' },
+      { id: 4, name: '鲨鱼先锋', kind: 'shark', color: '#38bdf8', hp: 110, dmg: 8, taunt: '这片海域我说了算！' },
+      { id: 5, name: '深海鲸王', kind: 'whale', color: '#2563eb', hp: 140, dmg: 9, taunt: '让海浪吞没你的节奏！', boss: true }
+    ]
+  },
+  sky: {
+    id: 'sky', name: '云端天空', en: 'SKY', tag: '彩虹 · 飞鸟 · 巨龙', accent: 'sky',
+    desc: '穿过云层与彩虹，在云端之巅迎战最后的巨龙。', hpMul: 1.15, dmgAdd: 1,
+    stages: [
+      { id: 1, name: '云朵精灵', kind: 'cloud', color: '#93c5fd', hp: 50, dmg: 5, taunt: '软绵绵的云也会生气哦！' },
+      { id: 2, name: '旋风小鸟', kind: 'bird', color: '#fbbf24', hp: 65, dmg: 6, taunt: '叽叽！我飞得比你的手指快！' },
+      { id: 3, name: '雷电精灵', kind: 'thunder', color: '#facc15', hp: 85, dmg: 7, taunt: '小心被电到哦～' },
+      { id: 4, name: '风暴飞龙', kind: 'dragon', color: '#a78bfa', hp: 110, dmg: 8, taunt: '风暴要来了，准备好了吗？' },
+      { id: 5, name: '云端巨龙', kind: 'dragon', color: '#f97316', hp: 140, dmg: 9, taunt: '云端之巅，只有最快的指尖才能通过！', boss: true }
+    ]
+  }
+};
+const WORLD_ORDER = ['forest', 'ocean', 'sky'];
+
+// 计算某关怪物属性
+function battleEnemyStats(worldId, stageId, difficultyId = 'normal', bestWpm = 0) {
+  const world = WORLDS[worldId] || WORLDS.forest;
+  const stage = world.stages.find((s) => s.id === Number(stageId)) || world.stages[0];
+  const diff = DIFFICULTIES[difficultyId] || DIFFICULTIES.normal;
+  const wpm = difficultyWpm(diff.id, bestWpm);
+  const hp = Math.round(stage.hp * world.hpMul * diff.hpMul);
+  const dmg = Math.round((stage.dmg + world.dmgAdd) * diff.dmgMul);
+  const intervalMs = Math.round(60000 / wpm);
+  return { world, stage, diff, wpm, hp, dmg, intervalMs };
+}
+
+// 玩家完成一个词造成的伤害
+function playerAttackDamage(codeLen, combo = 0) {
+  return Math.round(12 + Math.max(1, codeLen) * 1.5 + Math.min(12, Math.max(0, combo) * 0.6));
+}
+
+const PLAYER_MAX_HP = 120;
+const SELF_DAMAGE = 2;
+
+// 打字闯关 8 个关卡
+const QUEST_LEVELS = [
+  { id: 1, name: '晨间热身', text: 'keep your hands on the home row', time: 30, scene: 'meadow' },
+  { id: 2, name: '稳中求快', text: 'speed follows accuracy', time: 28, scene: 'beach' },
+  { id: 3, name: '经典全字母', text: 'the quick brown fox jumps over the lazy dog', time: 34, scene: 'forest' },
+  { id: 4, name: '酒壶装箱', text: 'pack my box with five dozen liquor jugs', time: 32, scene: 'sky' },
+  { id: 5, name: '日积月累', text: 'small steps build real speed every day', time: 32, scene: 'meadow' },
+  { id: 6, name: '星夜引路', text: 'bright stars guide steady hands tonight', time: 30, scene: 'forest' },
+  { id: 7, name: '黑石英誓言', text: 'sphinx of black quartz judge my vow', time: 30, scene: 'beach' },
+  { id: 8, name: '呼吸与节奏', text: 'trust your fingers and breathe slowly', time: 28, scene: 'sky' }
+];
 
 // ---------------------------------------------------------------------------
 // 计分、经验与等级
@@ -592,10 +738,20 @@ const ACHIEVEMENTS = [
   { id: 'cipher', name: '暗码破译者', desc: '暗码破译模式：准确率 ≥ 90%（≥ 30 键）', icon: 'code', check: (c) => !!c.run && c.run.mode === 'cipher' && c.run.correct >= 30 && c.run.accuracy >= 90 },
   { id: 'blind', name: '闭眼也稳', desc: '盲打试炼模式：准确率 ≥ 95%（≥ 40 键）', icon: 'eyeoff', check: (c) => !!c.run && c.run.mode === 'blind' && c.run.correct >= 40 && c.run.accuracy >= 95 },
   { id: 'streak3', name: '三日不断', desc: '连续 3 天完成每日目标', icon: 'calendar', check: (c) => c.streak >= 3 },
-  { id: 'daily', name: '今日挑战', desc: '完成一次今日挑战', icon: 'star', check: (c) => !!c.run && c.run.mode === 'daily' }
+  { id: 'daily', name: '今日挑战', desc: '完成一次今日挑战', icon: 'star', check: (c) => !!c.run && c.run.mode === 'daily' },
+  { id: 'adv_first', name: '初次冒险', desc: '在打字大冒险中击败第一只怪物', icon: 'sword', check: (c) => !!c.run && c.run.mode === 'adventure' && c.run.result === 'win' },
+  { id: 'adv_forest', name: '森林守护者', desc: '通关翠绿森林全部 5 关', icon: 'leaf', check: (c) => !!c.adventure && (c.adventure.progress.forest || 0) >= 5 },
+  { id: 'adv_ocean', name: '海洋征服者', desc: '通关蔚蓝海洋全部 5 关', icon: 'wave', check: (c) => !!c.adventure && (c.adventure.progress.ocean || 0) >= 5 },
+  { id: 'adv_sky', name: '天空制霸者', desc: '通关云端天空全部 5 关', icon: 'cloud', check: (c) => !!c.adventure && (c.adventure.progress.sky || 0) >= 5 },
+  { id: 'adv_extreme', name: '极限挑战者', desc: '在极限难度下赢得一场战斗', icon: 'flame', check: (c) => !!c.run && c.run.mode === 'adventure' && c.run.result === 'win' && c.run.difficulty === 'extreme' },
+  { id: 'rain_300', name: '词语雨达人', desc: '词语雨单局得分达到 300', icon: 'cloud', check: (c) => !!c.run && c.run.mode === 'rain' && (c.run.score || 0) >= 300 },
+  { id: 'bubble_200', name: '泡泡爆破手', desc: '泡泡爆破单局得分达到 200', icon: 'droplet', check: (c) => !!c.run && c.run.mode === 'bubble' && (c.run.score || 0) >= 200 },
+  { id: 'quest_all', name: '闯关英雄', desc: '通关打字闯关全部 8 关', icon: 'flag', check: (c) => !!c.arcade && c.arcade.quest && (c.arcade.quest.cleared || 0) >= 8 },
+  { id: 'scheme_master', name: '多面键手', desc: '使用双拼、五笔或九键完成一局领地守卫', icon: 'keyboard', check: (c) => !!c.run && c.run.mode === 'territory' && ['xiaohe', 'sogou', 'mspy', 'ziran', 'abc', 'pyjj', 'ziguang', 'st', 'wubi', '9key'].includes(c.run.scheme) },
+  { id: 'endless_100', name: '慢即是快', desc: '在无尽训练中完成 100 次正确击键', icon: 'infinity', check: (c) => !!c.run && c.run.mode === 'endless' && c.run.correct >= 100 }
 ];
 
 // 同时支持浏览器全局脚本与 Node require（便于直接双击打开与运行测试）
-const KeyFlowCore = { KEY_ROWS, SHIFT_MAP, SHIFTED, FINGERS, HAND_NAMES, KEY_INFO, baseKey, fingerOf, handOf, isShiftChar, shiftKeyFor, keyDisplay, classifyError, MODES, MODE_ORDER, DAILY, modeMeta, WORDS_EASY, WORDS_MEDIUM, WORDS_LONG, PHRASES, PINYIN_SINGLE, PINYIN_DOUBLE, PINYIN_IDIOMS, CIPHER_SYMBOLS, mulberry32, hashString, adaptivePool, createGenerator, summarizeRun, xpForLevel, levelInfo, dateKey, prevDateKey, dailySeed, DAILY_GOAL, calcStreak, weakKeysFromStats, keyMastery, ACHIEVEMENTS };
+const KeyFlowCore = { KEY_ROWS, SHIFT_MAP, SHIFTED, FINGERS, HAND_NAMES, KEY_INFO, baseKey, fingerOf, handOf, isShiftChar, shiftKeyFor, keyDisplay, classifyError, MODES, MODE_ORDER, DAILY, GAME_MODES, modeMeta, WORDS_EASY, WORDS_MEDIUM, WORDS_LONG, PHRASES, PINYIN_SINGLE, PINYIN_DOUBLE, PINYIN_IDIOMS, CIPHER_SYMBOLS, DIFFICULTIES, DIFFICULTY_ORDER, WORLDS, WORLD_ORDER, QUEST_LEVELS, PLAYER_MAX_HP, SELF_DAMAGE, extremeWpm, difficultyWpm, battleEnemyStats, playerAttackDamage, mulberry32, hashString, adaptivePool, createGenerator, summarizeRun, xpForLevel, levelInfo, dateKey, prevDateKey, dailySeed, DAILY_GOAL, calcStreak, weakKeysFromStats, keyMastery, ACHIEVEMENTS };
 if (typeof module !== 'undefined' && module.exports) module.exports = KeyFlowCore;
 if (typeof window !== 'undefined') window.KeyFlowCore = KeyFlowCore;

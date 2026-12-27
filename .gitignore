@@ -1,0 +1,17 @@
+# 依赖包
+node_modules/
+venv/
+__pycache__/
+
+# 构建产物
+dist/
+build/
+
+# 日志 / 缓存 / 系统文件
+*.log
+.cache/
+.DS_Store
+Thumbs.db
+
+# 机密
+.env
